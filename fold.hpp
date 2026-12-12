@@ -374,7 +374,7 @@ template<int N> struct Border {
         }
         return count;
     }
-    Count solve(const Cycle &input) {
+    void choose_orientation(const Cycle &input) {
         auto orient=[&](int b) {
             const auto &perm=board.symmetry[b];
             for (int j=0;j<M;j++) c[perm[j]]=perm[input[j]];
@@ -390,6 +390,9 @@ template<int N> struct Border {
             if (score<minimum) { minimum=score; best=b; }
         }
         orient(best);
+    }
+    Count solve(const Cycle &input) {
+        choose_orientation(input);
         return search<M>();
     }
 };

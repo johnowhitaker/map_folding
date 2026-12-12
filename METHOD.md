@@ -126,3 +126,34 @@ The analogous experiment for 8×8 uses 4×4 representatives and 6×6
 extensions. Even a sample touching every 4×4 representative has sampling
 error in its outer estimate, because it draws only one extension per
 representative. No pilot output is an exact new sequence term.
+
+## CPU and GPU pipeline
+
+The 7×7 hybrid implementation reuses the same center representatives,
+orbit weights and orientation heuristic. The CPU enumerates the first
+part of the ring. At 33 and 36 placed cells it groups equal projected
+records **before** descending into their children. A cache hit increments
+the multiplicity of an existing record in that layer. On eviction the
+previous task stays in the work list, so eviction can only cause extra work.
+The index stored in the table is scoped to one center by a generation tag.
+Grouping is valid by the same bijection used for the CPU cache.
+
+The CPU then expands to 39 placed cells and streams partial cycles with
+their multiplicities to the GPU. A bounded pool of pinned host buffers
+keeps memory use independent of the total number of tasks. In the measured
+run the CPU made 76,540,117 projection attempts, merged 18,066,822 records
+and streamed 465,833,464 weighted tasks.
+
+Each CUDA lane takes one task at a time from a shared counter and explores
+the remaining ten cells by exact insertion. A 32-bit word at each gap
+stores the successor and four mates of that successor. This lets the two
+face walks advance together. Each backtracking record contains the gap
+to undo and the remaining gap mask. Transposing the arrays in shared
+memory by lane avoids bank conflicts when lanes follow different cycles.
+At the last vertex a population count gives the number of valid positions.
+
+The three streams have independent device buffers and work counters. Each
+stream's copy and kernel finish before its host buffer returns to the pool.
+The final sum includes orbit multiplicities. Multiplying by 49 restores
+the possible cuts of each directed cycle. All intermediate sums are
+nonnegative and bounded by the known 7×7 count, which fits in 64 bits.

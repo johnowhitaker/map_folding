@@ -17,6 +17,7 @@ Wide reference(const Square<N> &board,typename Square<N>::Cycle &c,int i) {
     Wide sum=0;
     for (;choices;choices&=choices-1) {
         int h=first(choices);
+        if (h>=i) throw std::logic_error("invalid gap in reference search");
         c[i]=c[h]; c[h]=i;
         sum+=reference(board,c,i+1);
         c[h]=c[i];

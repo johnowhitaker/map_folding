@@ -98,6 +98,52 @@ entire interior stream once, so the roughly 12 seconds of generation
 should only be added once to a full run. The samples do not predict
 sustained thermals, sleep or other workloads.
 
+## Desktop run and CUDA benchmark
+
+On 2026-12-11 an Intel Core i7-6900K and an NVIDIA RTX 3090 counted
+**129,950,723,279,272** foldings of 7×7 in **24.04 seconds** end to end.
+Two full runs of the three-stream solver took 24.57 and 24.04 seconds.
+The CPU and GPU pipeline took 23.03 and 22.48 seconds respectively. The remaining time includes
+CUDA setup, seed generation and buffer allocation. A first version with
+one stream and nine cells left on the GPU took 30.40 seconds and gave
+the same total. The faster build used three streams and ten cells left.
+See [how the hybrid solver works](METHOD.md#cpu-and-gpu-pipeline).
+
+All desktop runs used 12 CPU workers pinned to six physical cores, sharing those
+cores with the lower priority 8×8 calculation. The other two physical
+cores were excluded from both jobs. This is a different machine from the
+M3 Pro above. These timings do not measure a same-machine GPU speedup.
+
+The optional 7×7 executable needs a CUDA toolkit with C++20 support.
+It was tested with CUDA 13.4 and GCC 15.2. The default architecture is
+`sm_86`. Set `NVCC`, `CUDA_ARCH` or `NVCCFLAGS` in make if needed.
+
+```sh
+make check-gpu
+build/hybrid 12
+```
+
+The optional arguments are CPU workers, an interior limit (0 for all)
+and a stride. The CPU and GPU use the same 7×7 seed order. For example,
+`build/hybrid 4 32 107` selects the same interiors as
+`build/fold 7 4 --limit 32 --stride 107`. The GPU version is specific to 7×7.
+
+### Desktop 8×8 sweep
+
+Started 2026-12-11 at 17:48:29 PST from commit `64dd5f4` with GCC 15.2,
+12 CPU workers, nice level 15, and checkpoints every 32,768 interiors.
+The equivalent foreground command on this machine is below. The affinity
+mask depends on the machine's sibling mapping from `lscpu -e=CPU,CORE`.
+
+```sh
+taskset -c 2-7,10-15 nice -n 15 python3 sweep.py 8 --threads 12
+```
+
+The run uses a user systemd service called `map-fold-8`. Progress and the
+eventual result are recorded in `build/8x8.json`. Verification requires
+all 240,192,829 interiors, the completion flag, and agreement of the
+checkpoint and stdout with the [archived result](old/docs/8x8-method.md).
+
 ## Probing 9×9 locally
 
 ```sh
