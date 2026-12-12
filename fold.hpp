@@ -116,7 +116,7 @@ template<int N> struct Square {
     }
 
     struct Job { Cycle cycle; int weight; };
-    std::vector<Job> seeds() const {
+    std::vector<Job> seeds(unsigned threads=1) const {
         // Match the archived 8x8 depth-36 case ordering. For N=7 we can
         // afford to quotient the entire 5x5 interior by all 16 symmetries.
         constexpr int side = N==7 ? 5 : (N%2 ? 3 : 4);
@@ -127,7 +127,7 @@ template<int N> struct Square {
         // occurrence of each small orbit. For a 5x5 interior use a direct
         // canonical comparison to avoid materializing millions of cycles.
         std::vector<std::array<Byte,S>> seen;
-        auto collect=[&](const Cycle &d) {
+        auto accept=[&](const Cycle &d,std::vector<Job> &out) {
             using Key=std::array<Byte,S>;
             Key original;
             std::copy_n(d.begin(),S,original.begin());
@@ -155,9 +155,33 @@ template<int N> struct Square {
                 }
                 stabilizer += (f==original)+(r==original);
             }
-            jobs.push_back({d,16/stabilizer});
+            out.push_back({d,16/stabilizer});
             return false;
         };
+        if constexpr (S==25) {
+            if (threads>1) {
+                // Partition on the 3x3 cycle and concatenate in traversal
+                // order so sharding is identical for every worker count.
+                std::vector<Cycle> starts;
+                auto save=[&](const Cycle &d){starts.push_back(d); return false;};
+                generate(c,3,9,save);
+                std::vector<std::vector<Job>> pieces(starts.size());
+                std::atomic<size_t> next{0};
+                std::vector<std::thread> pool;
+                for (unsigned t=0;t<threads;t++) pool.emplace_back([&] {
+                    for (;;) {
+                        size_t j=next.fetch_add(1,std::memory_order_relaxed);
+                        if (j>=starts.size()) break;
+                        auto collect=[&](const Cycle &d){return accept(d,pieces[j]);};
+                        generate(starts[j],9,S,collect);
+                    }
+                });
+                for (auto &worker:pool) worker.join();
+                for (auto &piece:pieces) jobs.insert(jobs.end(),piece.begin(),piece.end());
+                return jobs;
+            }
+        }
+        auto collect=[&](const Cycle &d){return accept(d,jobs);};
         generate(c,3,S,collect);
         return jobs;
     }
@@ -382,6 +406,15 @@ template<int N> struct Border {
         int best=0;
         double cost[8],minimum=1e60;
         for (int b=0;b<8;b++) {
+            // An isolated strip has the same insertion count from
+            // either end. With a capped trial this is still a heuristic.
+            if constexpr (N%2==1) {
+                int reversed=b^((b&4)?1:2);
+                if (reversed<b) {
+                    cost[b]=cost[reversed];
+                    continue;
+                }
+            }
             orient(b);
             cost[b]=1+trial(M,M+N-2+(N%2?0:2));
         }
@@ -396,5 +429,30 @@ template<int N> struct Border {
         return search<M>();
     }
 };
+
+// select_cycle() uses the chosen orientation left in c by solve(). For every
+// insertion we know the size of each child subtree, so we can follow the
+// given rank without generating all earlier stacks.
+template<int I,int N>
+void select_cycle(Border<N> &solver,U64 rank) {
+    using Board=Square<N>;
+    if constexpr (I<Board::V) {
+        auto &c=solver.c;
+        U64 b=solver.board.template allowed<U64>(c,I);
+        for (;b;b&=b-1) {
+            int g=first(b);
+            c[I]=c[g]; c[g]=I;
+            U64 count=1;
+            if constexpr (I+1<Board::V) count=solver.template search<I+1>();
+            if (rank<count) {
+                select_cycle<I+1>(solver,rank);
+                return;
+            }
+            rank-=count;
+            c[g]=c[I];
+        }
+        throw std::logic_error("rank outside subtree");
+    }
+}
 
 } // namespace folding

@@ -8,31 +8,6 @@
 namespace {
 using namespace folding;
 
-// select() uses the chosen orientation left in c by solve(). For every
-// insertion we know the size of each child subtree, so we can follow the
-// given rank without generating all earlier stacks.
-template<int I,int N>
-void select_cycle(Border<N> &solver,U64 rank) {
-    using Board=Square<N>;
-    if constexpr (I<Board::V) {
-        auto &c=solver.c;
-        U64 b=solver.board.template allowed<U64>(c,I);
-        for (;b;b&=b-1) {
-            int g=first(b);
-            c[I]=c[g]; c[g]=I;
-            U64 count=1;
-            if constexpr (I+1<Board::V) count=solver.template search<I+1>();
-            if (rank<count) {
-                select_cycle<I+1>(solver,rank);
-                return;
-            }
-            rank-=count;
-            c[g]=c[I];
-        }
-        throw std::logic_error("rank outside subtree");
-    }
-}
-
 double cpu_seconds() {
     timespec ts{};
     if (clock_gettime(CLOCK_THREAD_CPUTIME_ID,&ts)) std::abort();

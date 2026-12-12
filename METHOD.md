@@ -129,31 +129,63 @@ representative. No pilot output is an exact new sequence term.
 
 ## CPU and GPU pipeline
 
-The 7×7 hybrid implementation reuses the same center representatives,
-orbit weights and orientation heuristic. The CPU enumerates the first
-part of the ring. At 33 and 36 placed cells it groups equal projected
-records **before** descending into their children. A cache hit increments
-the multiplicity of an existing record in that layer. On eviction the
-previous task stays in the work list, so eviction can only cause extra work.
-The index stored in the table is scoped to one center by a generation tag.
-Grouping is valid by the same bijection used for the CPU cache.
+The hybrid solver reuses the same center representatives, orbit weights
+and orientation heuristic. The CPU merges equal records at one depth, then
+expands further before handing the work to CUDA.
 
-The CPU then expands to 39 placed cells and streams partial cycles with
-their multiplicities to the GPU. A bounded pool of pinned host buffers
-keeps memory use independent of the total number of tasks. In the measured
-run the CPU made 76,540,117 projection attempts, merged 18,066,822 records
-and streamed 465,833,464 weighted tasks.
+| Grid | Placed cells at merge | Placed cells at handoff | Remaining |
+|---|---:|---:|---:|
+| 7×7 | 36 | 39 | 10 |
+| 8×8 sample | 46 | 53 | 11 |
+| 9×9 sample | 64 | 70 | 11 |
 
-Each CUDA lane takes one task at a time from a shared counter and explores
-the remaining ten cells by exact insertion. A 32-bit word at each gap
-stores the successor and four mates of that successor. This lets the two
-face walks advance together. Each backtracking record contains the gap
-to undo and the remaining gap mask. Transposing the arrays in shared
-memory by lane avoids bank conflicts when lanes follow different cycles.
-At the last vertex a population count gives the number of valid positions.
+The cache stores the index of a pending task. Each hit increases the task's
+multiplicity before the next layer is expanded. Eviction leaves the previous
+task in the work list. A generation tag scopes each index to its interior.
+The correspondence proved above guarantees that replacing a group with
+a weighted representative preserves its count.
 
-The three streams have independent device buffers and work counters. Each
-stream's copy and kernel finish before its host buffer returns to the pool.
-The final sum includes orbit multiplicities. Multiplying by 49 restores
-the possible cuts of each directed cycle. All intermediate sums are
-nonnegative and bounded by the known 7×7 count, which fits in 64 bits.
+On 7×7, dropping the earlier merge at 33 cells reduced projection attempts
+from 76,540,117 to 63,615,321. The GPU had to process only 336,364 extra
+tasks out of about 466 million. The CPU also reuses strip counts in reverse
+on odd grids and enumerates 5×5 seeds in parallel, concatenating them in
+the original traversal order. All worker counts give the same shard indices.
+
+Each CUDA lane takes a task from a shared counter and explores the remaining
+cells by exact insertion. A 32-bit word at each gap holds four mates of
+the successor. At 7×7 and 8×8 it also holds the successor itself. At 9×9
+the fields are seven bits wide, so the solver recovers the successor
+from its mate via the same matching when needed. The two face walks can
+advance together. The lowest bit in a saved gap mask gives the position
+to undo. Clearing it gives the remaining choices. This avoids reserving
+bits within the mask for an extra index. The 9×9 kernel uses 128-bit
+gap masks and accumulates partial totals with carry.
+
+Four streams have independent device buffers and work counters. Each
+stream's copy and kernel finish before its pinned host buffer returns to
+the pool. Summing weighted counts and multiplying by n² restores all
+cuts of the directed cycles.
+
+## Sampling the GPU workload
+
+For a full 8×8 search the jobs are the 6×6 extensions of the 4×4 seed
+representatives. For 9×9 they are the 7×7 extensions of the 5×5 seed
+representatives. `sample.cpp` computes the exact number of extensions per
+seed and checks their weighted sum against the known inner count.
+The sums *without* orbit weights are 240,192,829 and 166,305,076,874
+respectively. These are the counts of jobs a sweep would actually execute.
+
+The program draws independent uniform integer ranks with replacement
+across the entire unweighted population. It locates each corresponding
+seed by binary search. For 8×8, many ranks land in one subtree, so a
+single traversal collects its sorted ranks. For 9×9, the program
+uses subtree counts to descend to individual ranks. Each resulting job
+carries the orbit weight for computing a subtotal. Time extrapolation
+uses the number of jobs, with no additional weighting.
+
+This differs from the two-stage CPU pilot above. The GPU sample selects
+large subtrees proportionally more often and times the pipeline directly.
+The timed work includes merging, generating and transferring the tail
+tasks and counting them. The timed work excludes generating the random
+draws and validating sample files. A production sweep would stream
+interiors in order, with no random unranking per job.

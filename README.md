@@ -100,33 +100,90 @@ sustained thermals, sleep or other workloads.
 
 ## Desktop run and CUDA benchmark
 
-On 2026-12-11 an Intel Core i7-6900K and an NVIDIA RTX 3090 counted
-**129,950,723,279,272** foldings of 7×7 in **24.04 seconds** end to end.
-Two full runs of the three-stream solver took 24.57 and 24.04 seconds.
-The CPU and GPU pipeline took 23.03 and 22.48 seconds respectively. The remaining time includes
-CUDA setup, seed generation and buffer allocation. A first version with
-one stream and nine cells left on the GPU took 30.40 seconds and gave
-the same total. The faster build used three streams and ten cells left.
-See [how the hybrid solver works](METHOD.md#cpu-and-gpu-pipeline).
+On 2026-12-11 an Intel Core i7-6900K and an RTX 3090 counted
+**129,950,723,279,272** foldings of 7×7 in **21.15 seconds** end to end.
+The final run spent 20.31 seconds in the counting pipeline. A repeat with
+the same merge and handoff depths took 21.59 seconds. Earlier versions
+took 24.04–24.57 seconds with three streams and 30.40 seconds with one.
 
-All desktop runs used 12 CPU workers pinned to six physical cores, sharing those
-cores with the lower priority 8×8 calculation. The other two physical
-cores were excluded from both jobs. This is a different machine from the
-M3 Pro above. These timings do not measure a same-machine GPU speedup.
+The biggest win in the last pass was skipping a merge that cost more CPU
+time than it saved on the GPU. On the earlier implementation, feeding
+50,000 interiors through the CPU and transfers alone took 2.54 seconds
+versus 2.61 seconds with GPU counting enabled. See [the algorithm and
+measurements](METHOD.md#cpu-and-gpu-pipeline).
 
-The optional 7×7 executable needs a CUDA toolkit with C++20 support.
-It was tested with CUDA 13.4 and GCC 15.2. The default architecture is
-`sm_86`. Set `NVCC`, `CUDA_ARCH` or `NVCCFLAGS` in make if needed.
+These desktop tests used 12 CPU workers on six physical cores, sharing them
+with a lower priority 8×8 calculation. Both jobs left two physical cores
+free. The laptop timings above use different hardware.
+
+The optional CUDA executables were tested with CUDA 13.4 and GCC 15.2.
+The default architecture is `sm_86`. Override `NVCC`, `CUDA_ARCH` or
+`NVCCFLAGS` in make if needed.
 
 ```sh
 make check-gpu
 build/hybrid 12
+build/hybrid 12 0 8 3
 ```
 
-The optional arguments are CPU workers, an interior limit (0 for all)
-and a stride. The CPU and GPU use the same 7×7 seed order. For example,
-`build/hybrid 4 32 107` selects the same interiors as
-`build/fold 7 4 --limit 32 --stride 107`. The GPU version is specific to 7×7.
+The arguments are CPU workers, interior limit (0 for all), stride, and
+zero-based offset. The last example runs shard 3 of 8. For an eight-card
+7×7 count assign one process per GPU using `CUDA_VISIBLE_DEVICES` and
+offsets 0 through 7. Sum the eight integers on stdout. The CPU and GPU
+use the same seed order. `make check-gpu` compares a small subset.
+
+### Rough eight-GPU projections
+
+These projections assume each A10G matches the measured RTX 3090 and
+each card has enough host resources to sustain the measured throughput.
+All measurements were on one card. No cloud machine was used.
+
+| Grid | Work measured on the 3090 | Ideal eight-way time | Planning range |
+|---|---|---:|---:|
+| 7×7 | All eight shards, run separately, 3.29–3.43 s each | 3.43 s | 4–7 s |
+| 8×8 | 100,000 random interiors, 6.75–7.08 s | 34–35 min | 45–70 min |
+| 9×9 | 24,000 random interiors, 4.59–4.71 s | 46–47 days | 2–3 months |
+
+For 7×7 the eight measured subtotals sum to the exact result. The ideal
+time is the slowest shard including startup. For the larger grids,
+multiply pipeline time by the [full job population](METHOD.md#sampling-the-gpu-workload),
+divide by the sample size, then divide by eight. The populations are
+240,192,829 and 166,305,076,874. On one 3090 this suggests about
+4.5–4.7 hours for 8×8 and 8,800–9,100 GPU-hours for 9×9.
+
+The planning ranges allow roughly 50–80% of ideal scaling for shared CPU,
+memory bandwidth, transfers, load imbalance and coordination. These ranges
+are engineering estimates. Sampling uncertainty is separate. Matching
+the test allocation eight times would mean 96 CPU workers on 48 physical
+cores. The 9×9 sample is
+a tiny fraction of the search and rare expensive interiors can change the
+estimate materially. A real 8×8 or 9×9 GPU sweep still needs a streaming
+interior generator, partitioning, checkpointing and final reduction.
+The larger CUDA executables currently count supplied sample files.
+
+### Reproducing the GPU samples
+
+```sh
+make build/sample build/hybrid8 build/hybrid9
+build/sample 8 50000 12 87651 - --check > build/8a.sample
+build/sample 8 50000 12 7171 - --check > build/8b.sample
+cat build/8a.sample build/8b.sample > build/8.sample
+build/hybrid8 12 build/8.sample
+```
+
+For 9×9 use `build/sample 9 12000` with the same thread count and seeds,
+then combine the samples and run `build/hybrid9`. Generating the rank table
+from scratch (the `-` argument) includes a full inner count. A file with
+one unweighted child count per seed can be used instead. The generator
+checks that the orbit-weighted sum reproduces the known inner result.
+`--check` counts the sampled jobs independently on the CPU. Compare the sum
+of the two reference subtotals with the CUDA output. Different C++ standard
+libraries can produce different samples for the same random seed.
+
+The samples generated with libc++ on the Mac and checked on the PC gave
+67,102,960,639,232 for the combined 8×8 sample and 42,169,567,903,992
+for the combined 9×9 sample. Both matched the CPU references. These
+subtotals are for draws with replacement and do not extend the sequence.
 
 ### Desktop 8×8 sweep
 
