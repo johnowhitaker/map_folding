@@ -84,8 +84,9 @@ The 7×7 run used 465,883 interior representatives. It performed 1,152,465,548
 cache probes with 441,482,620 hits and 49,925,635 empty reachability tests.
 Those numbers can vary with worker assignment. The total is deterministic.
 
-**The 8×8 timing is a partial count.** Two systematic samples across the
-240,192,829-job stream give a rough full-run projection of 18 hours.
+**The M3 Pro 8×8 timing covers a partial count.** Two systematic samples
+across the 240,192,829-job stream project about 18 hours on the laptop.
+The [full desktop sweep](#desktop-88-sweep) took just over 27 hours.
 
 | Start | Stride | Selected | Subtotal | Solve time | Projected full solve |
 |---:|---:|---:|---:|---:|---:|
@@ -187,19 +188,23 @@ subtotals are for draws with replacement and do not extend the sequence.
 
 ### Desktop 8×8 sweep
 
-Started 2026-12-11 at 17:48:29 PST from commit `64dd5f4` with GCC 15.2,
-12 CPU workers, nice level 15, and checkpoints every 32,768 interiors.
-The equivalent foreground command on this machine is below. The affinity
-mask depends on the machine's sibling mapping from `lscpu -e=CPU,CORE`.
+The Intel Core i7-6900K counted **162,403,827,553,180,928** foldings of
+8×8 using only the CPU. The checkpoint recorded **27 h 6 min 15.58 s**
+(97,575.58 seconds) from December 11 to December 12, 2026 (PST).
+
+The final checkpoint (`build/8x8.json`) marked the sweep complete after
+all 240,192,829 interiors. Its count and the solver's final stdout both
+matched the [archived result](old/docs/8x8-method.md) exactly.
+
+The `map-fold-8` user service ran commit `64dd5f4` built with GCC 15.2.
+It used 12 workers on six physical cores at nice level 15, leaving two
+physical cores free. It saved a checkpoint every 32,768 interiors.
+To reproduce the run in the foreground, adjust the CPU list for the
+machine's sibling mapping from `lscpu -e=CPU,CORE`.
 
 ```sh
 taskset -c 2-7,10-15 nice -n 15 python3 sweep.py 8 --threads 12
 ```
-
-The run uses a user systemd service called `map-fold-8`. Progress and the
-eventual result are recorded in `build/8x8.json`. Verification requires
-all 240,192,829 interiors, the completion flag, and agreement of the
-checkpoint and stdout with the [archived result](old/docs/8x8-method.md).
 
 ## Probing 9×9 locally
 
